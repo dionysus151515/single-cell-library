@@ -1,0 +1,26 @@
+database_name: FlyCellAtlas Database
+description: 果蝇单细胞数据库 - Python版本
+datasets:
+  Antenna:
+    - name: antenna_10x
+      path: Data/Antenna/10x/s_fca_biohub_antenna_10x_processed.h5ad
+      platform: 10x Genomics
+      description: Antenna - 10x Genomics
+    - name: antenna_smartseq2
+      path: Data/Antenna/Smart-seq2/antenna_processed.h5ad
+      platform: Smart-seq2
+      description: Antenna - Smart-seq2
+  Body:
+    - name: body_10x
+      path: Data/Body/10x/s_fca_biohub_body_10x_processed.h5ad
+      platform: 10x Genomics
+      description: Body - 10x Genomics
+  Wing:
+    - name: wing_10x
+      path: Data/Wing/10x/s_fca_biohub_wing_10x_processed.h5ad
+      platform: 10x Genomics
+      description: Wing - 10x Genomics
+    - name: wing_smartseq2
+      path: Data/Wing/Smart-seq2/wing_processed.h5ad
+      platform: Smart-seq2
+      description: Wing - Smart-seq2

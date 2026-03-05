@@ -1,0 +1,230 @@
+以 FlyCellAtlas 为例——基于 SeuratExplorerServer 搭建本地单细胞数据库本文分享一个完整的单细胞数据库搭建案例——将 FLY CELL ATLAS 网站上的果蝇单细胞数据克隆到本地服务器，构建一个可供实验室内部使用的单细胞数据库。整个项目基于 SeuratExplorerServer R 包实现，项目代码已开源至 GitHub(https://github.com/fentouxungui/FlyCellAtlas-SES)。在线演示：http://www.nibs.ac.cn:666/FlyCellAtlas-SES/shiny-server/index-page/，用户：shiny，密码：12345。关于 SeuratExplorerServer 的详细介绍，请参考 SeuratExplorerServer-搭建单细胞数据库。为什么做这个项目SeuratExplorerServer 这个 R 包在我们实验室已经得到了较为长期的使用，确实可以为科研带来诸多便利，尤其是在已发表文献数据的复现和复用上，所以很想安利给有类似需求的实验室，方便随时查阅和分析数据。本项目以 FLY CELL ATLAS 网站为例，简要介绍如何从头构建一个单细胞数据库。FLY CELL ATLAS 提供了果蝇不同组织的单细胞数据，但数据只能在其网站上浏览，无法下载到本地进行分析。对于从事果蝇研究的实验室来说，如果能将这些数据克隆到本地服务器，建立自己的数据库，将会极大地方便数据探索和内部协作。此外，如果要复现文献中的单细胞数据，可能需要从 fastq 文件或表达矩阵出发，进行数据分析获得 Seurat 对象及相关的分析报告。当然，如果原文提交了 Seurat 对象那就更好了。如果你已经得到了 RDS 或 QS2 格式的 Seurat 对象，可以直接从"s4. 构建 Shiny 应用"这一步开始构建单细胞数据库。本项目实现了以下目标：• 数据本地化：将 FlyCellAtlas 数据下载到本地服务器• 完整功能：保留所有可视化分析功能• 易于扩展：可以方便地添加新的数据集• 多用户协作：支持用户认证，适合实验室内部使用s1. 数据下载数据源FLY CELL ATLAS：https://flycellatlas.org/下载注意事项• 仅下载 H5AD 文件（Anndata 格式）• 不要下载其他格式文件推荐下载工具• Windows：Neat Download Manager (https://www.neatdownloadmanager.com/index.php)• Linux：Uget 或其他下载工具目录结构下载完成后，按照以下方式组织文件：Data/
+├── Antenna/
+│   ├── 10×/
+│   │   └── s_fca_biohub_antenna_10x.h5ad
+│   └── Smart-seq2/
+│       └── antenna.h5ad
+├── Body/
+│   └── 10×/
+│       └── s_fca_biohub_body_10x.h5ad
+├── Bodywall/
+│   ├── 10×/
+│   │   └── s_fca_biohub_body_wall_10x.h5ad
+│   └── Smart-seq2/
+│       └── body_wall.h5ad
+└── Wing/
+    ├── 10×/
+    │   └── s_fca_biohub_wing_10x.h5ad
+    └── Smart-seq2/
+        └── wing.h5ads2. 数据预处理配置 Python 环境首先需要配置 Python 环境来处理 H5AD 文件：# 创建 conda 环境
+conda create --name scanpy
+conda activate scanpy
+
+# 安装依赖包
+conda install scanpy anndata numpy pandas jupyter使用 Raw 数据FlyCellAtlas 的 H5AD 文件通常包含 raw 属性，该属性保存了完整的原始表达矩阵。我们需要先检查并提取 raw 数据。创建 Jupyter Notebook 或 Python 脚本：import scanpy as sc
+import pathlib
+import os
+
+# 设置数据目录
+data_dir = pathlib.Path('/path/to/Data')
+h5ad_files = [str(f) for f in data_dir.rglob("*.h5ad")]
+
+# 处理每个文件
+for h5ad_file in h5ad_files:
+    print(f"Processing: {h5ad_file}")
+    adata = sc.read_h5ad(h5ad_file)
+
+    # 生成新文件名
+    h5ad_file_new = os.path.join(
+        os.path.dirname(h5ad_file),
+        os.path.basename(h5ad_file).replace('.h5ad', '_new.h5ad')
+    )
+
+    # 使用 raw 数据（如果存在）
+    if adata.raw isnotNone:
+        adata = adata.raw.to_adata()
+
+    # 保存处理后的数据
+    adata.write(h5ad_file_new)
+    print(f"Saved: {h5ad_file_new}")为什么要使用 raw 数据？• raw 属性包含所有检测到的基因• X 属性可能只包含高变异基因• 使用 raw 数据可以查询更多的基因s3. 转换为 Seurat 对象使用 schard (https://github.com/cellgeni/schard) R 包将 H5AD 文件转换为 Seurat 对象：# 安装 schard
+devtools::install_github("cellgeni/schard")
+
+# 安装 qs2（用于快速读写）
+install.packages("qs2")
+
+# 转换脚本
+library(qs2)
+library(schard)
+
+# 设置数据目录
+data_dir <-'/path/to/Data'
+h5ad_files_updated <- list.files(
+  data_dir,
+  pattern ='_new.h5ad',
+  recursive =TRUE,
+  full.names =TRUE
+)
+
+# 转换每个文件
+for(h5ad_file_updated in h5ad_files_updated){
+  print(h5ad_file_updated)
+
+# 生成新文件名
+  new_file_name <- gsub('_new.h5ad','.qs2', h5ad_file_updated)
+
+# 检查文件是否已存在
+if(file.exists(new_file_name)){
+    print('File exists, skipping!')
+}else{
+    # 转换并保存
+    cds <- h5ad2seurat(h5ad_file_updated)
+    qs_save(cds, file = new_file_name)
+    print(paste("Saved:", new_file_name))
+}
+}关于 schard 的更多介绍，请参考 AnnData 对象转 Seurat 对象工具推荐——schard。s4. 构建 Shiny 应用安装 R 包# 安装 SeuratExplorerServer
+if(!require(devtools)){install.packages("devtools")}
+devtools::install_github("fentouxungui/SeuratExplorerServer")生成用户认证文件在某个目录下创建 credentials.rds 文件，注意该文件不要位于 shinyserver 的 site_dir（本例为 /srv/shiny-server）目录下。# 创建用户凭据
+credentials <- data.frame(
+  user = "shiny",
+  password = "12345",
+  stringsAsFactors = FALSE
+)
+
+# 保存凭据文件
+saveRDS(credentials, file = "credentials.rds")批量创建应用首先创建模板 app.R_demo 文件：# app.R_demo
+library(SeuratExplorerServer)
+
+# 启动服务器
+launchSeuratExplorerServer(
+  Encrypted =TRUE,
+  credentials = readRDS("/path/to/credentials.rds"),
+  paramterfile ="data_meta.rds",
+  TechnicianEmail ="your-email@example.com",
+  TechnicianName ="Your Name",
+  verbose =FALSE
+)如果不想对 app 设置密码，将 Encrypted 设为 FALSE 即可，此时 credentials 参数无需再设置。接下来为每个果蝇组织创建一个独立的 Shiny 应用：library(SeuratExplorerServer)
+
+# 设置目录
+apps_home_dir <-'/srv/shiny-server/apps'
+# apps_home_dir: 存放所有独立 Shiny 应用的文件夹，在这里每个子目录对应一个可独立访问的数据应用
+# 后面 shinyserver 配置文件 /etc/shiny-server/shiny-server.conf 中的 site_dir 参数（/srv/shiny-server）要与 apps_home_dir 保持一致
+# 此项目中，/srv/shiny-server 目录下有 index-page 和 apps 两个子目录，分别对应 index app 和 data apps
+apps_data_source <-'/path/to/Data'
+
+# 每个 qs2/rds 文件应该位于不同的目录
+# 将来自同一组织的 scRNAseq 数据放在同一个 app 下
+
+# 获取所有组织
+tissues <- basename(list.dirs(apps_data_source, recursive =FALSE))
+
+# 为每个组织创建应用
+for(a_tissue in tissues){
+  print(paste("Creating app for:", a_tissue))
+
+# 创建应用目录
+  app_dir <- file.path(apps_home_dir, a_tissue)
+  dir.create(app_dir, showWarnings =FALSE, recursive =TRUE)
+
+# 复制模板文件
+  file.copy('path/to/app.R_demo', file.path(app_dir,'app.R'))
+
+# 查找该组织的所有 Seurat 文件
+  all_seurat_files <- list.files(
+    file.path(apps_data_source, a_tissue),
+    pattern ='(.rds$)|(.qs2$)',
+    full.names =TRUE,
+    recursive =TRUE
+)
+
+# 创建元数据
+  data_meta <- initialize_metadata(
+    Reports.main = dirname(all_seurat_files),
+    Rds.path = basename(all_seurat_files),
+    Reports.second =rep(NA,length(all_seurat_files)),
+    Sample.name = basename(dirname(all_seurat_files))
+)
+
+# 保存元数据
+  saveRDS(data_meta, file = file.path(app_dir,"data_meta.rds"))
+
+  print(paste("App created:", app_dir))
+}至此，每个组织的数据访问应用就创建完成了！创建索引页面在 /srv/shiny-server/index-page 目录中创建一个索引 app，汇总所有组织数据应用的访问链接：# app.R for index page
+library(shiny)
+library(shinydashboard)
+library(DT)
+
+# 将字符转换为链接
+tans_link <-function(Avector, label ="View Data"){
+  res <-c()
+for(i in Avector){
+    if(!i %in%c("","-",NA)){
+      res <- append(res, paste(paste0("<a href='", unlist(strsplit(i, split =";")),"' target='_blank'>", label,"</a>"), collapse ="<br>"))
+    }else{
+      res <- append(res,"-")
+    }
+}
+return(res)
+}
+
+# 读取数据信息
+indexData <- read.csv('/path/to/Download-FlyCellAtlas.csv', stringsAsFactors =FALSE)
+
+# UI 界面
+ui <- dashboardPage(
+  title ="FlyCellAtlas Database",
+  dashboardHeader(title = strong("FlyCellAtlas Database"), titleWidth =240),
+  dashboardSidebar(
+    width =240,
+    sidebarMenu(menuItem(strong("Data"), tabName ="Data", icon = icon("tachometer-alt")))
+),
+  dashboardBody(
+    tags$style("@import url('https://use.fontawesome.com/releases/v5.7.2/css/all.css');"),
+    tabItems(
+      tabItem(
+        tabName ="Data",
+        h2(strong("FlyCellAtlas Single-cell Database")),
+        h4("Data downloaded from Fly Cell Atlas (https://flycellatlas.org/)"),
+        br(),
+        fluidRow(
+          box(
+            title ="Available Datasets",
+            width =12,
+            status ="primary",
+            DT::dataTableOutput("DataIndex")
+          )
+        )
+      )
+    )
+)
+)
+
+# Server 逻辑
+server <-function(input, output, session){
+  output$DataIndex <- DT::renderDataTable({
+    Data <- indexData
+    Data$Data.Link <- tans_link(Data$Data.Link)
+    DT::datatable(Data, escape =FALSE)
+})
+}
+
+shinyApp(ui, server)注：这里的 UI 界面仅仅是一个简单的功能实现，你可以对索引页面进行修改，来美化页面和添加更多基于 shiny app 的功能。s5. 部署到 Shiny Server安装 Shiny Server在 Linux 服务器上安装 Shiny Server，以 Ubuntu 为例：# 安装 R 和 shiny 包
+sudo apt-get install r-base
+sudo su - -c "R -e \"install.packages('shiny', repos='https://cran.rstudio.com/')\""
+
+# 安装 shiny-server
+sudo apt-get install shiny-server更多请参考：https://posit.co/download/shiny-server/配置 Shiny Server修改配置文件 /etc/shiny-server/shiny-server.conf：run_as shiny;
+
+server {
+  listen 3838;
+
+  location / {
+    site_dir /srv/shiny-server;
+    log_dir /var/log/shiny-server;
+    directory_index on;
+  }
+}本项目使用的 3838 端口，site_dir 设为了 /srv/shiny-server。# 开放 3838 端口
+sudo firewall-cmd --zone=public --add-port=3838/tcp --permanent
+sudo firewall-cmd --reload
+
+# 启用服务
+sudo systemctl restart shiny-servers6. 访问数据库局域网内，在另一台电脑的浏览器中输入地址：• 索引页面：http://your-server-IP-address:3838/index-page/• 数据应用：http://your-server-IP-address:3838/apps/Antenna/输入用户名和密码：• 用户名：shiny• 密码：12345恭喜你，数据库至此就搭建完成了！主要功能SeuratExplorerServer 提供了以下主要功能：数据切换可以在不同数据集之间快速切换，无需重新加载页面。分析报告浏览支持浏览和下载分析报告，包括 PDF、HTML、TIFF、CSV、JPG、PNG、BMP、SVG 等格式。可视化分析基于 SeuratExplorer 提供 12 种可视化分析模块，包括：• 降维聚类图（Dimensional Reduction Plot）• 特征图（Feature Plot）• 小提琴图（Violin Plot）• 点图（Dot Plot）• 细胞水平热图（Heatmap Cell Level）• 组水平热图（Heatmap Group Level）• 山脊图（Ridge Plot）• 细胞比例图（Cell Percentage Plot）• 差异基因分析（DEGs Analysis）• 高表达基因（Top Expressed Features）• 特征总结（Feature Summary）• 特征相关性（Feature Correlation）关于 SeuratExplorer 的更多介绍，请参考 SeuratExplorer-可视化单细胞数据分析结果。其他类似工具对比（由 Claude Code 整理）除了 SeuratExplorerServer，市面上还有几款常用的单细胞数据可视化和数据库搭建工具。下面做一个简要对比，帮助你选择最适合的工具。工具语言差异基因分析数据库功能用户认证部署难度适用场景SeuratExplorerServerR✅✅ 完整✅中等实验室内部数据库CELLxGENEPython❌⚠️ 有限❌中等超大规模数据集UCSC Cell BrowserPython❌⚠️ 有限❌较高公开展示页面ShinyCellR❌❌❌低快速可视化• SeuratExplorerServer：适合搭建实验室内部的单细胞数据库平台，需要完整的数据管理、用户认证和差异基因分析功能。如果你的数据来源多样（如文献数据复现），需要统一管理，这是最佳选择。• CELLxGENE：适合超大规模数据集（百万级细胞）的快速浏览和可视化。如果你主要关注数据的探索性分析，而非构建完整数据库，可以考虑这个工具。• UCSC Cell Browser：适合创建公开的、稳定的可视化展示页面。如果你需要向公众展示数据，且页面需要长期稳定运行，这个工具比较合适。• ShinyCell：适合快速创建单个数据集的交互式可视化。如果你只需要为个别数据集创建可视化界面，而不需要构建完整的数据库系统，这是一个轻量级的选择。总的来说，SeuratExplorerServer 在功能和完整性上具有明显优势，特别是对于需要构建实验室内部数据库、支持多用户协作的场景。而其他工具则更适合特定的使用场景，如超大规模数据处理或公开数据展示。常见问题Q: 为什么使用 .qs2 格式而不是 .rds 格式？A: .qs2 格式具有更高的压缩率和更快的读写速度，特别适合存储大型单细胞数据文件。Q: 可以添加自己的数据吗？A: 可以。只需将新的 Seurat 对象（.qs2 或 .rds 格式）放入相应目录，并更新 data_meta.rds 文件即可。Q: 如何修改用户名和密码？A: 使用 shinymanager 包重新生成 credentials.rds 文件，可以添加多个用户。Q: 数据加载很慢怎么办？A: 对于超大文件，可以考虑：1. 使用 .qs2 格式2. 增加服务器内存3. 只加载必要的 assay 数据总结本项目展示了如何使用 SeuratExplorerServer 从零开始搭建一个本地单细胞数据库。整个过程包括：1. 数据下载（从 FlyCellAtlas）2. 数据预处理（提取 raw 数据）3. 格式转换（H5AD → Seurat）4. 应用部署（Shiny Server）5. 用户认证（shinymanager）这个方案的优势在于：• 完全本地化：数据安全，无需担心隐私泄露• 易于扩展：可以方便地添加新的数据集• 零编程门槛：用户无需编写代码即可进行数据分析• 成本可控：使用开源工具，仅需一台服务器• 功能完整：支持差异基因分析等高级功能与其他类似工具相比，SeuratExplorerServer 在功能完整性、易用性和适用性方面具有明显优势，特别适合需要构建实验室内部数据库、支持多用户协作的场景。项目代码已开源至 GitHub：fentouxungui/FlyCellAtlas-SES (https://github.com/fentouxungui/FlyCellAtlas-SES)，欢迎参考和改进。参考资料SeuratExplorerServer：https://github.com/fentouxungui/SeuratExplorerServerSeuratExplorer：https://github.com/fentouxungui/SeuratExplorerschard：https://github.com/cellgeni/schardFlyCellAtlas：https://flycellatlas.org/Shiny Server：https://posit.co/download/shiny-server/CELLxGENE：https://cellxgene.cziscience.com/UCSC Cell Browser：https://cells.ucsc.edu/ShinyCell：https://github.com/SGDDNB/ShinyCell延伸阅读
